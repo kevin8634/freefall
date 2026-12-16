@@ -158,24 +158,23 @@ def test_no_new_program_ships_for_the_start_menu():
 
 
 def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
-    assert START.isascii()
+    # zh fork: the launcher speaks Chinese (UTF-8, chcp 65001 right after @echo off)
+    # and offers background mode bound to one app; dry-run stays the default.
+    assert START.splitlines()[:2] == ["@echo off", "chcp 65001 >nul"]
+    assert not START.startswith("\ufeff")
     lines = [ln.strip() for ln in START.splitlines() if not ln.strip().lower().startswith(("rem", "echo"))]
     body = "\n".join(lines)
-    # Start the brain only when no brain answers the connection check. The
-    # check runs on fake backends: no input hooks, no screen frame, and no
-    # sharing notice the user would never see (output goes to nul).
     assert '"%CLIENT%" --fake >nul 2>&1\nif not errorlevel 1 goto ready' in body
     assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
-    assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
-    assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd"' in body
-    # A typed task stays text: delayed expansion, quotes dropped, one argument.
+    assert 'start "Freefall 大脑" /min "%HERE%freefall-brain.cmd"' in body
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" --text "!TASK!"' in body
-    assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
+    assert '"!CLIENT!" !ARGS! --text "!TASK!"' in body
+    # Dry-run unless the user picks 2; background always binds one app (Private mode).
+    assert 'set "MODE=1"' in body and 'set "ARGS=--mode dry-run"' in body
+    assert 'set "ARGS=--mode background --private %APP% --seconds 60"' in body
+    assert "--mode drive" not in body
 
 
 def test_ci_and_release_install_check_and_remove_the_msi():
