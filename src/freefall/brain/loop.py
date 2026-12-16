@@ -397,6 +397,11 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        # Retype guard (live runs): the texts typed successfully in this task
+        # since the last edit that could have removed them. A weak model that
+        # cannot see its own typing yet (background capture lags, small vision
+        # model) used to type the same text a second time (#zhipu-1: 你好你好).
+        self._typed_ok: list[str] = []
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -1157,6 +1162,24 @@ class Brain:
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
+        if self._retypes(cmd):
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "text already typed"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            timing.extra["retype_skipped"] = True
+            self.confirmed.append("type [redacted] (skipped: this exact text was already typed in this task)")
+            self.feedback.append(
+                "You already typed that exact text earlier in this task and it went through; it was not typed "
+                "again. Look at the screenshot: if the text is there, the typing is finished. Continue with the "
+                "next step, or write done if the task is complete."
+            )
+            self.print(f"  SKIPPED {cmd.verb}: already typed")
+            self._log("retype_skipped", verb=cmd.verb)
+            self._finish_timing(timing)
+            return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -1304,6 +1327,8 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
+        if res.error is None:
+            self._track_typed(cmd)
         self.confirmed.append(f"{cmd.as_written} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
@@ -1736,6 +1761,40 @@ class Brain:
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
 
+    def _typed_key(self, cmd: Command) -> str | None:
+        if cmd.verb == "type":
+            return "\x00" + cmd.args.get("text", "")
+        if cmd.verb == "el_type":
+            return f"#{cmd.args.get('el')}\x00" + cmd.args.get("text", "")
+        return None
+
+    def _retypes(self, cmd: Command) -> bool:
+        """True for a live type line whose exact text (into the same element,
+        for `type #N`) already went through in this task with no edit since
+        that could have removed it. Dry runs keep the old behaviour: nothing
+        is typed there, so nothing is retyped."""
+        if self.cfg.dry_run:
+            return False
+        key = self._typed_key(cmd)
+        return key is not None and key[key.index("\x00") + 1 :].strip() != "" and key in self._typed_ok
+
+    def _track_typed(self, cmd: Command) -> None:
+        """After a line that succeeded: remember typed text; forget it all
+        after a key that can delete or replace text (Backspace, Delete,
+        select-all, cut, undo), so a deliberate retype after clearing runs."""
+        if self.cfg.dry_run:
+            return
+        key = self._typed_key(cmd)
+        if key is not None:
+            self._typed_ok.append(key)
+            return
+        if cmd.verb == "press":
+            keys = {str(k).lower() for k in cmd.args.get("keys", [])}
+            erasers = {"backspace", "delete", "forwarddelete", "del"}
+            combos = {"a", "x", "z"} if keys & {"cmd", "command", "ctrl", "control"} else set()
+            if keys & erasers or keys & combos:
+                self._typed_ok = []
+
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
         turns ran these same actions and this turn is starting a third copy."""
@@ -2015,6 +2074,7 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._typed_ok = []
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:

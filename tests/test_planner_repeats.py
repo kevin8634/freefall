@@ -71,7 +71,9 @@ def test_stuck_error_omits_typed_text(verb):
 def test_different_text_after_two_attempts_is_still_a_new_action():
     brain, _, backend, _ = _live(['type "one"\n', 'type "one"\n', 'type "two"\n'], max_turns=3)
     asyncio.run(brain.run("fill the box"))
-    assert [e.text for e in backend.posted if e.kind == "unicode"] == ["one", "one", "two"]
+    # The second "one" is now held back by the retype guard (test_retype_guard.py);
+    # "two" is still a new action and runs.
+    assert [e.text for e in backend.posted if e.kind == "unicode"] == ["one", "two"]
 
 
 @pytest.mark.parametrize("rest", ["", 'click 30 10\ndone "selected"\n'])
