@@ -1180,6 +1180,24 @@ class Brain:
             self._log("retype_skipped", verb=cmd.verb)
             self._finish_timing(timing)
             return
+        if self._closes_window(cmd, frame):
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "would close the window"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            timing.extra["close_skipped"] = True
+            self.confirmed.append(f"{cmd.as_written} (skipped: it would close the app, and the task did not ask for that)")
+            self.feedback.append(
+                "That line was not run: it would close the window or app (a close button in the top right "
+                "corner, Alt+F4, Ctrl+W or similar), and the task does not ask to close anything. Work inside "
+                "the window's content area instead, or write done if the task is complete."
+            )
+            self.print(f"  SKIPPED {cmd.raw}: would close the window")
+            self._log("close_skipped", line=cmd.raw)
+            self._finish_timing(timing)
+            return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -1777,6 +1795,30 @@ class Brain:
             return False
         key = self._typed_key(cmd)
         return key is not None and key[key.index("\x00") + 1 :].strip() != "" and key in self._typed_ok
+
+    # Words that mean the user asked to close something (zh fork).
+    _CLOSE_ASKED = re.compile(r"关闭|关掉|关上|退出|close|quit|exit", re.IGNORECASE)
+
+    def _closes_window(self, cmd: Command, frame: Frame | None) -> bool:
+        """zh fork: True for a live line that would close the window or app when
+        the task never asked to close anything: Alt+F4, Ctrl+F4, Ctrl+W,
+        Cmd+W/Q, or a click in the top-right title-bar corner where Windows puts
+        minimize / maximize / close. glm-4v-flash has closed Notepad this way
+        while asked only to type. Dry runs plan nothing for real."""
+        if self.cfg.dry_run or self._CLOSE_ASKED.search(self.task or ""):
+            return False
+        if cmd.verb == "press":
+            keys = {str(k).lower() for k in cmd.args.get("keys", [])}
+            if "f4" in keys and keys & {"alt", "option", "ctrl", "control"}:
+                return True
+            if keys & {"cmd", "command", "ctrl", "control"} and keys & {"w", "q"}:
+                return True
+            return False
+        if cmd.verb in ("click", "double") and frame is not None and "x" in cmd.args and "y" in cmd.args:
+            x, y = float(cmd.args["x"]), float(cmd.args["y"])
+            top = max(48.0, 0.06 * frame.height)
+            return y <= top and x >= frame.width - 160
+        return False
 
     def _track_typed(self, cmd: Command) -> None:
         """After a line that succeeded: remember typed text; forget it all
