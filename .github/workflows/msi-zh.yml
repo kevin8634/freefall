@@ -38,6 +38,15 @@ jobs:
       - name: Build the MSI
         shell: pwsh
         run: clients/windows/packaging/build-msi.ps1 -HostPython python -Version 0.2.1
+      - name: The Chinese launcher parses in Windows PowerShell 5.1 and runs its brain check
+        shell: pwsh
+        run: |
+          $ps1 = Resolve-Path clients/windows/packaging/out/stage/freefall-zh.ps1 -ErrorAction SilentlyContinue
+          if (-not $ps1) { $ps1 = @(Get-ChildItem clients/windows/packaging/out -Recurse -Filter freefall-zh.ps1)[0].FullName }
+          $bytes = [IO.File]::ReadAllBytes($ps1)
+          if (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) { throw "freefall-zh.ps1 has no UTF-8 BOM" }
+          powershell.exe -NoProfile -Command "`$e = `$null; [void][System.Management.Automation.Language.Parser]::ParseFile('$ps1', [ref]`$null, [ref]`$e); if (`$e) { `$e | ForEach-Object { `$_.ToString() }; exit 1 }"
+          if ($LASTEXITCODE -ne 0) { throw "freefall-zh.ps1 does not parse in Windows PowerShell 5.1" }
       - name: Install, check and remove the MSI
         shell: pwsh
         run: |

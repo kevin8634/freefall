@@ -232,20 +232,15 @@ if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 # program ships. Written with CRLF line ends: cmd can miss a `goto` label in a
 # file with LF only, whatever the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-# zh fork: freefall.cmd carries Chinese text, so it is written as UTF-8 without
-# a BOM (a BOM would break `@echo off`) and switches the console with
-# `chcp 65001` on its second line. freefall-brain.cmd stays ASCII.
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+# zh fork: both launchers stay ASCII. The Chinese launcher is freefall-zh.ps1,
+# written as UTF-8 with a BOM so Windows PowerShell 5.1 reads it as UTF-8.
 foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
-  if ($Launcher -eq "freefall.cmd") {
-    if (-not ($Text -match "chcp 65001")) { throw "$Launcher has Chinese text but no chcp 65001" }
-    [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), $Utf8NoBom)
-    continue
-  }
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
 }
+$ZhText = [IO.File]::ReadAllText((Join-Path $Here "freefall-zh.ps1"), [Text.Encoding]::UTF8)
+[IO.File]::WriteAllText((Join-Path $Stage "freefall-zh.ps1"), ($ZhText -replace "`r?`n", "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
 # The installer's license page needs RTF: the LICENSE text, escaped, one
 # paragraph per line.

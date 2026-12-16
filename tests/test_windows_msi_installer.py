@@ -158,23 +158,19 @@ def test_no_new_program_ships_for_the_start_menu():
 
 
 def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
-    # zh fork: the launcher speaks Chinese (UTF-8, chcp 65001 right after @echo off)
-    # and offers background mode bound to one app; dry-run stays the default.
-    assert START.splitlines()[:2] == ["@echo off", "chcp 65001 >nul"]
-    assert not START.startswith("\ufeff")
-    lines = [ln.strip() for ln in START.splitlines() if not ln.strip().lower().startswith(("rem", "echo"))]
-    body = "\n".join(lines)
-    assert '"%CLIENT%" --fake >nul 2>&1\nif not errorlevel 1 goto ready' in body
-    assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
-    probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
-    assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    assert 'start "Freefall 大脑" /min "%HERE%freefall-brain.cmd"' in body
-    assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" !ARGS! --text "!TASK!"' in body
+    # zh fork: freefall.cmd stays ASCII (cmd misreads UTF-8 batch files with
+    # Chinese text and runs fragments like 't') and hands over to freefall-zh.ps1.
+    assert START.isascii()
+    assert 'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0freefall-zh.ps1"' in START
+    zh = (PKG / "freefall-zh.ps1").read_text(encoding="utf-8")
+    # The brain check runs on fake backends, before and while starting the brain.
+    assert "& $Client --fake *> $null" in zh and zh.count("Test-Brain") == 3
+    assert '-ArgumentList "/c", "`"$Brain`""' in zh
     # Dry-run unless the user picks 2; background always binds one app (Private mode).
-    assert 'set "MODE=1"' in body and 'set "ARGS=--mode dry-run"' in body
-    assert 'set "ARGS=--mode background --private %APP% --seconds 60"' in body
-    assert "--mode drive" not in body
+    assert '$ModeArgs = @("--mode", "dry-run")' in zh
+    assert '@("--mode", "background", "--private", $App, "--seconds", "60")' in zh
+    assert "& $Client @ModeArgs --text $Task" in zh and "$Task.Replace('\"', '')" in zh
+    assert "drive" not in zh
 
 
 def test_ci_and_release_install_check_and_remove_the_msi():
